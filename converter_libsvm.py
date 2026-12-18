@@ -13,7 +13,7 @@ def configurar_diretorios(nome_arquivo_saida):
     diretorio_script = os.path.dirname(os.path.abspath(__file__))
 
     # 2. Define and create the 'Antiviruses' folder
-    pasta_destino = os.path.join(diretorio_script, "docx_odt_oneclass_system")
+    pasta_destino = os.path.join(diretorio_script, "Antiviruses")
     if not os.path.exists(pasta_destino):
         os.makedirs(pasta_destino)
         print(f"📁 Folder created: {pasta_destino}")
@@ -21,6 +21,8 @@ def configurar_diretorios(nome_arquivo_saida):
     # 3. Clean previous paths and force save to the correct folder
     nome_base = os.path.basename(nome_arquivo_saida)
     caminho_final = os.path.join(pasta_destino, nome_base)
+    if os.path.exists(caminho_final):
+        raise FileExistsError(f"Output file already exists; no file was overwritten: {caminho_final}")
 
     return caminho_final
 
@@ -71,7 +73,7 @@ def identificar_coluna_label(df, label_usuario):
     print(f"Available columns: {list(df.columns)}")
     sys.exit(1)
 
-def converter_para_libsvm(df, coluna_label, caminho_saida):
+def converter_para_libsvm(df, coluna_label, caminho_saida, rotulo_negativo=None, rotulo_positivo=None):
     """
     Processes data and saves it in LIBSVM format.
     """
@@ -91,29 +93,25 @@ def converter_para_libsvm(df, coluna_label, caminho_saida):
     # 3. Convert Label to numeric if it is text
     # Ex: "benign" becomes 0, "malware" becomes 1
     if y.dtype == 'object':
-        y = pd.factorize(y)[0]
-        print("ℹ️  Text labels converted to numeric automatically.")
+        if rotulo_negativo is None or rotulo_positivo is None:
+            raise ValueError("Para rótulos textuais, informe --negative-label e --positive-label.")
+        if y.isna().any() or rotulo_negativo == rotulo_positivo:
+            raise ValueError("Rótulos textuais inválidos ou valores ausentes.")
+        if not {rotulo_negativo, rotulo_positivo}.issubset(set(y.unique())):
+            raise ValueError("Os rótulos informados não foram encontrados na coluna-alvo.")
+        y = y.map({rotulo_negativo: -1, rotulo_positivo: 1})
+    else:
+        y = pd.to_numeric(y, errors='raise')
+        presentes = set(y.unique())
+        if presentes == {0, 1}:
+            y = y.map({0: -1, 1: 1})
+        elif presentes != {-1, 1}:
+            raise ValueError(f"Rótulos numéricos inválidos: {sorted(presentes)}")
 
     print(f"📊 Statistics: {X.shape[0]} samples | {X.shape[1]} attributes (features)")
     
     
     
-
-# --- Transformação do Label (y) garantindo Ordem de Aparição ---
-    # Identifica os valores únicos na ordem exata em que aparecem
-    valores_unicos = y.unique() if hasattr(y, 'unique') else pd.Series(y).unique()
-
-    if len(valores_unicos) == 2:
-        # Dicionário mapeia: 1º elemento -> +1 | 2º elemento -> -1
-        mapeamento = {valores_unicos[0]: 1, valores_unicos[1]: -1}
-        y = y.map(mapeamento)
-        print(f"ℹ️  Labels mapeados: '{valores_unicos[0]}' ➡️ +1 e '{valores_unicos[1]}' ➡️ -1")
-    else:
-        print(f"⚠️ Atenção: O vetor y não possui exatamente 2 classes (Possui: {len(valores_unicos)}).")
-        
-     
-        
-        
 
     try:
         dump_svmlight_file(X, y, caminho_saida, zero_based=False)
@@ -128,6 +126,8 @@ if __name__ == "__main__":
     parser.add_argument("output_file", help="Output file name (.libsvm)")
     # Set the default to the complex name to meet the "no argument needed" demand for this specific file
     parser.add_argument("--label", default="class (0:benign, 1:malware)", help="Exact name of the target column (Use quotes if it has spaces)")
+    parser.add_argument("--negative-label", default=None, help="Valor textual da classe benigna/negativa")
+    parser.add_argument("--positive-label", default=None, help="Valor textual da classe maliciosa/positiva")
     parser.add_argument("--task", default="classification", help="Ignored (kept for compatibility)")
 
     args = parser.parse_args()
@@ -142,4 +142,7 @@ if __name__ == "__main__":
     coluna_correta = identificar_coluna_label(df, args.label)
 
     # 4. Convert and Save
-    converter_para_libsvm(df, coluna_correta, final_path)
+    try:
+        converter_para_libsvm(df, coluna_correta, final_path, args.negative_label, args.positive_label)
+    except ValueError as erro:
+        parser.error(str(erro))

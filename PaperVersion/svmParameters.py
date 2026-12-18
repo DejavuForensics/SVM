@@ -28,8 +28,13 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
 
-BENIGN_LABEL = 0
+
+BENIGN_LABEL = -1
 MALICIOUS_LABEL = 1
 CLASS_LABELS_ORDER = [BENIGN_LABEL, MALICIOUS_LABEL]
 
@@ -265,6 +270,20 @@ def calculate_detection_metrics(cm):
 
     return metrics
 
+
+def mean_and_std(values, axis=0):
+    """Resume resultados dos folds com a convenção estatística do projeto.
+
+    Os folds são a população observada deste experimento (a mesma convenção
+    usada nos scripts mELM), portanto o desvio é populacional (ddof=0). A
+    função centraliza a regra para métricas escalares e matrizes de confusão,
+    evitando que cada relatório aplique uma fórmula diferente.
+    """
+    array = np.asarray(values, dtype=float)
+    if array.size == 0:
+        return None, None
+    return np.mean(array, axis=axis), np.std(array, axis=axis, ddof=0)
+
 def print_detection_metrics(metrics, title="Métricas"):
     """Imprime métricas no terminal."""
     if metrics is None: return
@@ -280,9 +299,9 @@ def remap_binary_labels(y):
     labels = sorted(set(y))
 
     if labels == [-1.0, 1.0] or labels == [-1, 1]:
-        mapping = {-1.0: 0, 1.0: 1, -1: 0, 1: 1}
+        mapping = {-1.0: -1, 1.0: 1, -1: -1, 1: 1}
     elif labels == [0.0, 1.0] or labels == [0, 1]:
-        mapping = {0.0: 0, 1.0: 1, 0: 0, 1: 1}
+        mapping = {0.0: -1, 1.0: 1, 0: -1, 1: 1}
     else:
         raise ValueError(f"Rótulos binários não suportados automaticamente: {labels}")
 
@@ -420,6 +439,59 @@ def apply_feature_selection(feature_vectors, selected_feature_ids):
         transformed_vectors.append(new_sample)
 
     return transformed_vectors, remap
+
+
+def save_libsvm_dataset(labels, feature_vectors, output_path):
+    """Salva um conjunto esparso no formato LIBSVM sem alterar a entrada."""
+    with open(output_path, 'w', encoding='utf-8', newline='\n') as output:
+        for label, sample in zip(labels, feature_vectors):
+            items = []
+            for feature_id in sorted(sample):
+                value = sample[feature_id]
+                if value != 0:
+                    items.append(f"{feature_id}:{value:.17g}")
+            output.write(str(int(label)) + (" " + " ".join(items) if items else "") + "\n")
+
+
+def create_global_pruning_artifacts(labels, feature_vectors, output_dir,
+                                    threshold=None, leakage_threshold=0.999):
+    """Cria auditoria e dataset podado globais para documentação/preparação.
+
+    Esta etapa não é usada para substituir a poda fold-safe da avaliação.
+    """
+    selected, suspicious, constant, correlations = fit_correlation_pruning(
+        labels, feature_vectors, threshold, leakage_threshold
+    )
+    if not selected:
+        selected = sorted({fid for sample in feature_vectors for fid in sample
+                           if fid not in suspicious and fid not in constant})
+
+    selected_vectors, remap = apply_feature_selection(feature_vectors, selected)
+    audit_path = os.path.join(output_dir, "svm_feature_audit_global.csv")
+    selected_path = os.path.join(output_dir, "svm_selected_features.csv")
+    dataset_path = os.path.join(output_dir, "dataset_pruned.libsvm")
+
+    with open(audit_path, 'w', newline='', encoding='utf-8') as audit_file:
+        writer = csv.writer(audit_file)
+        writer.writerow(["feature_id_original", "correlation", "status", "reason"])
+        for feature_id in sorted(correlations):
+            if feature_id in suspicious:
+                status, reason = "removed", "leakage_correlation"
+            elif feature_id in constant:
+                status, reason = "removed", "constant_feature"
+            elif feature_id in set(selected):
+                status, reason = "preserved", "selected"
+            else:
+                status, reason = "removed", "below_threshold"
+            writer.writerow([feature_id, f"{correlations[feature_id]:.6f}", status, reason])
+
+    with open(selected_path, 'w', newline='', encoding='utf-8') as selected_file:
+        writer = csv.writer(selected_file)
+        writer.writerow(["feature_id_original", "feature_id_pruned"])
+        writer.writerows(sorted(remap.items()))
+
+    save_libsvm_dataset(labels, selected_vectors, dataset_path)
+    return audit_path, selected_path, dataset_path, len(selected)
 
 
 #========================================================================
@@ -1348,10 +1420,9 @@ def svmKfold(y, x, t, cost, gamma, k_folds, class_labels_order,
 
             # ---- Auditoria fold-safe: registra TODAS as features avaliadas neste fold ----
             if audit_writer is not None:
-                kernel_label = kernel_name if kernel_name is not None else kernel_str(t)
                 for feature_id in sorted(correlations.keys()):
                     if feature_id in suspicious_feature_ids:
-                        status = "suspicious_removed"
+                        status = "potential_data_leakage_removed"
                     elif feature_id in constant_feature_ids:
                         status = "constant"
                     elif feature_id in selected_set:
@@ -1360,9 +1431,6 @@ def svmKfold(y, x, t, cost, gamma, k_folds, class_labels_order,
                         status = "not_selected"
 
                     audit_row = [
-                        kernel_label,
-                        cost,
-                        gamma,
                         fold_number,
                         feature_id,
                         f"{correlations[feature_id]:.6f}",
@@ -1460,8 +1528,9 @@ def svmKfold(y, x, t, cost, gamma, k_folds, class_labels_order,
         "mcc_mean": float(np.mean(mcc_scores)) if mcc_scores else 0.0,
         "mcc_std":  float(np.std(mcc_scores))  if mcc_scores else 0.0,
 
-        "confusion_matrix_mean": np.mean(cms_te, axis=0),
-        "confusion_matrix_std": np.std(cms_te, axis=0),
+        # Estatística por célula, preservando a posição TN/FP/FN/TP em cada fold.
+        "confusion_matrix_mean": mean_and_std(cms_te)[0],
+        "confusion_matrix_std": mean_and_std(cms_te)[1],
 
         "times_train_per_fold": t_tr,
         "times_test_per_fold": t_te,
@@ -1528,16 +1597,30 @@ class svmParameters():
             # (evita CSV enganoso sem dados).
             return None, {}, skip_info, audit_info
 
-        # CSV de auditoria fold-safe: header criado UMA vez antes dos folds.
         result_dir = os.path.join(os.getcwd(), "svm-results")
         os.makedirs(result_dir, exist_ok=True)
+        (global_audit, selected_features_csv, pruned_dataset, selected_count) = \
+            create_global_pruning_artifacts(
+                y, x, result_dir, config.threshold, config.leakage_threshold
+            )
+        audit_info.update({
+            "global_audit_csv_path": global_audit,
+            "selected_features_csv_path": selected_features_csv,
+            "pruned_dataset_path": pruned_dataset,
+            "global_audit_csv": os.path.basename(global_audit),
+            "selected_features_csv": os.path.basename(selected_features_csv),
+            "pruned_dataset": os.path.basename(pruned_dataset),
+            "global_selected_feature_count": selected_count,
+        })
+
+        # CSV de auditoria fold-safe: header criado UMA vez antes dos folds.
         audit_stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         audit_csv_filename = f"svm_feature_audit_{audit_stamp}.csv"
         audit_csv_path = os.path.join(result_dir, audit_csv_filename)
         audit_selected_filename = f"svm_feature_audit_{audit_stamp}_selected.csv"
         audit_selected_path = os.path.join(result_dir, audit_selected_filename)
         audit_header = [
-            "kernel", "C", "gamma", "fold",
+            "fold",
             "feature_id_original", "correlation", "status"
         ]
         with open(audit_csv_path, 'w', newline='', encoding='utf-8') as f_csv:
@@ -2134,7 +2217,7 @@ def generate_html_report(global_results, kernel_results, skipped_info, audit_inf
     if config is not None:
         kernels_requested_str = format_list([kernel_display(k) for k in config.kernels], "None" if is_english else "Nenhum")
         costs_str = format_list(config.costs)
-        gammas_str = format_list(config.gammas)
+        gammas_str = "Não aplicável (kernel Linear)" if config.kernels == [0] else format_list(config.gammas)
         threshold_str = format_optional(config.threshold, "Not applied" if is_english else "Não aplicado")
     else:
         kernels_requested_str = "—"
@@ -2513,7 +2596,12 @@ def setOpts(argv):
 
     # --- Dataset ---
     if args.demo:
-        dataset = 'heart_scale'
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.dirname(os.path.dirname(script_dir))
+        canonical_demo_dataset = os.path.join(project_root, 'data', 'heart_scale')
+        if not os.path.isfile(canonical_demo_dataset):
+            canonical_demo_dataset = os.path.join(script_dir, 'data', 'heart_scale')
+        dataset = canonical_demo_dataset if os.path.isfile(canonical_demo_dataset) else 'heart_scale'
         print("⚠️  Modo DEMO ativado — usando dataset de exemplo: heart_scale")
     else:
         if not args.dataset:

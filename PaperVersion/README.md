@@ -1,6 +1,6 @@
 # SVM — Avaliação reprodutível de parâmetros para classificação
 
-Este repositório reúne a versão de pesquisa dos scripts SVM de classificação, baseada em LIBSVM. O foco desta edição é tornar a avaliação mais rastreável e reduzir vazamento de dados durante a validação cruzada. O fluxo principal está em `classification/svmParameters.py` e produz um relatório HTML e arquivos de auditoria.
+Este repositório reúne a versão de pesquisa dos scripts SVM de classificação, baseada em LIBSVM. O foco desta edição é tornar a avaliação mais rastreável e reduzir vazamento de dados durante a validação cruzada. O fluxo principal está em `svmParameters.py` e produz um relatório HTML e arquivos de auditoria.
 
 O projeto parte do repositório [SVM da DejaVuForensics](https://github.com/DejavuForensics/SVM), reorganizado em um único fluxo de classificação com relatórios em português e inglês. Esta cópia contém os arquivos necessários ao fluxo atualizado; versões antigas, ambientes virtuais, relatórios anteriores e bases de malware do repositório original foram deixados de fora.
 
@@ -45,18 +45,18 @@ SVM-new/
 ├── .gitignore
 ├── converter_libsvm.py
 ├── requirements.txt
-├── classification/
-│   ├── heart_scale                   # Dataset de demonstração
-│   ├── README_CLI.md                  # Guia detalhado de uso
-│   ├── svmParameters.py              # Fluxo principal de pesquisa
-│   ├── static/
-│   │   └── svm_report_styles.css
-│   └── templates/
-│       ├── svm_report_template_ptbr.html.j2
-│       ├── svm_report_template_en.html.j2
-│       ├── svm_report_tabs.js
-│       ├── 20141104181643!Logo-upe-site.png
-│       └── Brasão-Sigla---PNG---RGB.png
+├── data/
+│   └── heart_scale                   # Dataset de demonstração
+├── README_CLI.md                     # Guia detalhado de uso
+├── svmParameters.py                  # Fluxo principal de pesquisa
+├── static/
+│   └── svm_report_styles.css
+└── templates/
+    ├── svm_report_template_ptbr.html.j2
+    ├── svm_report_template_en.html.j2
+    ├── svm_report_tabs.js
+    ├── 20141104181643!Logo-upe-site.png
+    └── Brasão-Sigla---PNG---RGB.png
 └── docs/
     └── images/
         ├── SVM_1.png
@@ -65,7 +65,7 @@ SVM-new/
 
 ## Idioma do relatório
 
-O relatório é gerado em português por padrão, sem precisar informar uma opção. Use `--language en` para gerar o HTML e os gráficos em inglês; `--language pt-br` seleciona o padrão explicitamente. O idioma não altera o treinamento nem os CSVs de auditoria. Os dois templates ficam juntos em `classification/templates/`; a pasta contém o fluxo de classificação e não representa um idioma. Consulte o [guia detalhado da linha de comando](classification/README_CLI.md).
+O relatório é gerado em português por padrão, sem precisar informar uma opção. Use `--language en` para gerar o HTML e os gráficos em inglês; `--language pt-br` seleciona o padrão explicitamente. O idioma não altera o treinamento nem os CSVs de auditoria. Os dois templates ficam juntos em `templates/`; a pasta contém o fluxo principal e não representa um idioma. Consulte o [guia detalhado da linha de comando](README_CLI.md).
 
 O HTML em ambos os idiomas organiza o conteúdo em **Visão geral**, **Comparativos** (quando há boxplots), **Resumo por kernel**, **Diagnósticos** e **Auditoria**. Nos resumos e diagnósticos, o seletor mostra um kernel por vez. As abas funcionam com mouse e teclado; ao imprimir ou salvar em PDF, todas as seções e todos os kernels são exibidos. Sem JavaScript, o relatório permanece legível em sequência. Os gráficos comparativos continuam reunindo os melhores cenários de cada kernel; a navegação não altera as métricas.
 
@@ -126,7 +126,7 @@ O script também aceita `-threshold` para definir o limiar mínimo de correlaç�
 python svmParameters.py --help
 ```
 
-O [guia detalhado da linha de comando](classification/README_CLI.md) explica como limitar a grade e os kernels, como funciona `-max-time` e quando `--force-all-kernels` deve ser usado, além de documentar a auditoria e a interpretação dos resultados.
+O [guia detalhado da linha de comando](README_CLI.md) explica como limitar a grade e os kernels, como funciona `-max-time` e quando `--force-all-kernels` deve ser usado, além de documentar a auditoria e a interpretação dos resultados.
 
 Para converter um CSV ou XLSX para LIBSVM, use `converter_libsvm.py` a partir da raiz do repositório. Exemplo:
 
@@ -134,7 +134,9 @@ Para converter um CSV ou XLSX para LIBSVM, use `converter_libsvm.py` a partir da
 python converter_libsvm.py dados.csv dados.libsvm --label classe --negative-label benign --positive-label malware
 ```
 
-Para rótulos textuais, informe explicitamente as classes negativa e positiva; o conversor grava o rótulo negativo como `0` e o positivo como `1`. Para rótulos numéricos, são aceitas as convenções `0/1` e `-1/1`. O conversor salva o arquivo convertido em `Antiviruses/`, criada ao lado do próprio conversor.
+Para rótulos textuais, informe explicitamente as classes benigna e maliciosa; o conversor grava a classe benigna como `-1` e a maliciosa como `+1`. Para rótulos numéricos, `0/1` é convertido para `-1/+1`, enquanto `-1/+1` é preservado. O conversor salva o arquivo convertido em `Antiviruses/` e não sobrescreve uma saída existente.
+
+Convenção de rótulos usada em todo o fluxo: `-1 = benigno` e `+1 = maligno`.
 
 ## Arquivos gerados
 
@@ -143,7 +145,12 @@ Os resultados são gravados em `svm-results/` dentro do diretório atual de exec
 - `svm_report_<data-hora>.html`: relatório da execução;
 - `svm_feature_audit_<data-hora>.csv`: auditoria de todas as features por kernel, configuração e fold;
 - `svm_feature_audit_<data-hora>_selected.csv`: somente as linhas de features selecionadas;
+- `svm_feature_audit_global.csv`: auditoria global independente de kernel e hiperparâmetros;
+- `svm_selected_features.csv`: mapeamento entre IDs originais e IDs após a poda;
+- `dataset_pruned.libsvm`: todas as amostras com somente as features preservadas;
 - `svm_report_images_<data-hora>/` (ou `svm_report_images_en_<data-hora>/`): imagens de cada relatório, mantendo os arquivos de execuções e idiomas distintos separados.
+
+Os relatórios também incluem boxplots comparativos dos tempos de treinamento e teste por kernel.
 
 Os resultados gerados são ignorados pelo `.gitignore` e não devem ser enviados junto com o código-fonte.
 O HTML referencia o CSS e os logotipos da pasta do projeto; preserve essa estrutura ao abrir ou compartilhar o relatório.

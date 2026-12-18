@@ -8,7 +8,7 @@ Instale as dependências listadas em `requirements.txt` na raiz do projeto e ent
 
 ```bash
 python -m pip install -r requirements.txt
-cd classification
+cd PaperVersion
 ```
 
 Confira as opções diretamente no script:
@@ -143,22 +143,27 @@ A seleção usa a correlação absoluta entre cada feature e o rótulo. Por ser 
 
 `-threshold` é opcional. Quando omitido, o script não aplica um corte de correlação mínima, mas ainda faz a auditoria por fold e remove features suspeitas de vazamento segundo `-leakage-threshold`. Features constantes também são tratadas dentro do fold. A seleção pode variar de um fold para outro.
 
-Cada execução bem-sucedida produz dois CSVs de auditoria:
+Cada execução bem-sucedida produz auditorias fold-safe e artefatos globais de preparação:
 
-- `svm_feature_audit_<data-hora>.csv`: registros de todas as features avaliadas, com kernel, `C`, gamma, fold, identificador original, correlação e status;
-- `svm_feature_audit_<data-hora>_selected.csv`: somente registros cujo status é `selected`.
+- `svm_feature_audit_<data-hora>.csv`: registros das features avaliadas em cada fold, com fold, identificador original, correlação e status;
+- `svm_feature_audit_<data-hora>_selected.csv`: somente registros cujo status é `selected`;
+- `svm_feature_audit_global.csv`: auditoria global sem dependência de kernel ou hiperparâmetros;
+- `svm_selected_features.csv` e `dataset_pruned.libsvm`: características preservadas e dataset podado com todas as amostras.
 
-O CSV `_selected` contém apenas as linhas de features selecionadas e, portanto, não substitui o CSV completo quando é necessário examinar features removidas ou suspeitas.
+O CSV `_selected` contém apenas as linhas de features selecionadas e, portanto, não substitui o CSV completo quando é necessário examinar features removidas ou suspeitas. A poda usada para avaliação continua sendo ajustada somente no treino de cada fold; o dataset global é um artefato de preparação/documentação.
 
 ## 8. Relatório e arquivos de saída
 
-As saídas são gravadas em `svm-results/` dentro do diretório de onde o comando foi executado. Seguindo os comandos deste guia a partir de `classification/`, os arquivos aparecerão em `classification/svm-results/`.
+As saídas são gravadas em `svm-results/` dentro do diretório de onde o comando foi executado. Seguindo os comandos deste guia a partir de `PaperVersion/`, os arquivos aparecerão em `PaperVersion/svm-results/`.
 
 O diretório pode conter:
 
 - `svm_report_<data-hora>.html`: relatório navegável com resultados e diagnósticos;
 - `svm_feature_audit_<data-hora>.csv` e `svm_feature_audit_<data-hora>_selected.csv`: auditorias de features;
+- `svm_feature_audit_global.csv`, `svm_selected_features.csv` e `dataset_pruned.libsvm`: artefatos globais de poda;
 - `svm_report_images_<data-hora>/` (português) ou `svm_report_images_en_<data-hora>/` (inglês): imagens próprias daquela execução, incluindo matrizes de confusão e gráficos.
+
+Os comparativos incluem boxplots de tempo de treino e de teste por kernel.
 
 Abra o HTML em um navegador. Os resultados de execução são artefatos locais e estão excluídos do Git pelo `.gitignore`.
 

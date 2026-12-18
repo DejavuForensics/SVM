@@ -4,6 +4,11 @@ import os
 import sys
 from sklearn.datasets import dump_svmlight_file
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
 def configurar_diretorios(nome_arquivo_saida):
     """
         Salva a saída na pasta 'Antiviruses' ao lado do script,
@@ -13,14 +18,23 @@ def configurar_diretorios(nome_arquivo_saida):
     diretorio_script = os.path.dirname(os.path.abspath(__file__))
 
     # 2. Define and create the 'Antiviruses' folder
-    pasta_destino = os.path.join(diretorio_script, "Antiviruses")
+    # A pasta de datasets convertidos é compartilhada pela PaperVersion e
+    # pelos demais fluxos, seguindo a organização do projeto mELM.
+    pasta_destino = os.path.join(os.path.dirname(diretorio_script), "Antiviruses")
     if not os.path.exists(pasta_destino):
         os.makedirs(pasta_destino)
         print(f"📁 Pasta criada: {pasta_destino}")
 
-    # 3. Clean previous paths and force save to the correct folder
-    nome_base = os.path.basename(nome_arquivo_saida)
-    caminho_final = os.path.join(pasta_destino, nome_base)
+    # Caminho explícito do usuário é respeitado; apenas um nome simples usa
+    # a pasta padrão Antiviruses.
+    caminho_informado = os.path.abspath(nome_arquivo_saida)
+    if os.path.dirname(nome_arquivo_saida) not in ('', '.'):
+        caminho_final = caminho_informado
+        os.makedirs(os.path.dirname(caminho_final), exist_ok=True)
+    else:
+        caminho_final = os.path.join(pasta_destino, os.path.basename(nome_arquivo_saida))
+    if os.path.exists(caminho_final):
+        raise FileExistsError(f"O arquivo de saída já existe; nenhum arquivo foi sobrescrito: {caminho_final}")
 
     return caminho_final
 
@@ -36,8 +50,19 @@ def carregar_dados(caminho_arquivo):
 
     try:
         if caminho_arquivo.lower().endswith('.csv'):
-            # Detecta automaticamente o separador do CSV.
+            # Primeiro tenta a detecção automática. Alguns datasets mELM usam
+            # ponto e vírgula como separador e contêm muitas vírgulas dentro
+            # dos próprios campos; nesse caso o autodetector supersegmenta o
+            # cabeçalho e a coluna de rótulo desaparece.
             df = pd.read_csv(caminho_arquivo, sep=None, engine='python')
+            with open(caminho_arquivo, 'r', encoding='utf-8-sig', errors='replace') as header_file:
+                header_line = header_file.readline()
+            if 'class (0:benign, 1:malware)' in header_line and ';' in header_line:
+                df = pd.read_csv(caminho_arquivo, sep=';', engine='python')
+            elif len(df.columns) > 1000 or len(df.columns) == 1:
+                df_semicolon = pd.read_csv(caminho_arquivo, sep=';', engine='python')
+                if len(df_semicolon.columns) < len(df.columns):
+                    df = df_semicolon
         elif caminho_arquivo.lower().endswith(('.xls', '.xlsx')):
             df = pd.read_excel(caminho_arquivo)
         else:
@@ -111,10 +136,10 @@ def converter_para_libsvm(
             )
         if y.isna().any():
             raise ValueError("A coluna-alvo contém valores ausentes.")
-        y = (y == rotulo_positivo).astype(int)
+        y = (y == rotulo_positivo).astype(int).replace({0: -1, 1: 1})
         print(
-            f"ℹ️  Mapeamento aplicado: {rotulo_negativo!r} → 0 (negativo); "
-            f"{rotulo_positivo!r} → 1 (positivo)."
+            f"ℹ️  Mapeamento aplicado: {rotulo_negativo!r} → -1 (benigno); "
+            f"{rotulo_positivo!r} → +1 (maligno)."
         )
     else:
         y = pd.to_numeric(y, errors='raise')
@@ -124,6 +149,8 @@ def converter_para_libsvm(
                 "Rótulos numéricos devem ser 0/1 ou -1/1. "
                 f"Rótulos presentes: {sorted(rotulos_numericos)}"
             )
+        if rotulos_numericos == {0, 1}:
+            y = y.map({0: -1, 1: 1})
 
     print(f"📊 Estatísticas: {X.shape[0]} amostras | {X.shape[1]} atributos (features)")
 

@@ -78,12 +78,12 @@
                             {{ tooltip("C controls SVM regularization. γ controls the influence of the kernel in the nonlinear models run in this experiment.") }}
                         {%- endif %}
                     </div>
-                    <div class="config-value">C: {{ costs_str }} | γ: {{ gammas_str }}</div>
+                    <div class="config-value">C: {{ costs_str }}{% if gammas_str != 'Not applicable (Linear kernel)' %} | γ: {{ gammas_str }}{% endif %}</div>
                 </div>
                 <div class="config-item config-item-wide">
                     <div class="config-label">Methodological Controls</div>
                     <div class="config-value">
-                        Fold-safe audit enabled | Normalization: {{ normalization_display|default('none') }} | Suspect features removed ({% if is_single_scenario %}evaluated scenario{% else %}best scenario{% endif %}):
+                        Fold-safe audit enabled | Normalization: {{ normalization_display|default('none') }} | Features removed due to potential data leakage ({% if is_single_scenario %}evaluated scenario{% else %}best scenario{% endif %}):
                         {% if global_results and global_results.max and global_results.max.suspicious_feature_count_max is defined %}
                             {{ global_results.max.suspicious_feature_count_max }}
                         {% else %}0{% endif %}
@@ -156,8 +156,15 @@
                         <div class="config-value">{{ normalization_display|default('none') }}</div>
                     </div>
                     <div class="config-item">
-                        <div class="config-label">Feature audit CSV{{ tooltip("CSV generated per fold. It records feature status (selected, not_selected, suspicious_removed, and constant) using only the fold training set.") }}</div>
-                        <div class="config-value">{{ audit_info.audit_csv if (audit_info and audit_info.audit_csv) else 'Not generated' }}</div>
+                        <div class="config-label">Audit and pruning files{{ tooltip("Files generated with fold-safe audit data and global informative-pruning artifacts. Potential data leakage is classified using only each fold training set.") }}</div>
+                        <div class="config-value">
+                            {% if audit_info and audit_info.audit_csv %}<a href="svm-results/{{ audit_info.audit_csv }}" download>Fold audit</a>{% endif %}
+                            {% if audit_info and audit_info.audit_selected_csv %} · <a href="svm-results/{{ audit_info.audit_selected_csv }}" download>Selected features by fold</a>{% endif %}
+                            {% if audit_info and audit_info.global_audit_csv %} · <a href="svm-results/{{ audit_info.global_audit_csv }}" download>Global audit</a>{% endif %}
+                            {% if audit_info and audit_info.selected_features_csv %} · <a href="svm-results/{{ audit_info.selected_features_csv }}" download>Preserved features</a>{% endif %}
+                            {% if audit_info and audit_info.pruned_dataset %} · <a href="svm-results/{{ audit_info.pruned_dataset }}" download>Pruned dataset</a>{% endif %}
+                            {% if not audit_info or not audit_info.audit_csv %}Not generated{% endif %}
+                        </div>
                     </div>
                     <div class="config-item">
                         {% set selection_criterion_tooltip = "Metrics for the evaluated scenario focus on F1-score, detection rate/recall, and false-positive rate." if is_single_scenario else "The best scenario is selected by prioritizing F1-score, then detection rate/recall, and finally the lower false-positive rate." %}
@@ -267,8 +274,8 @@
                     </span>
                 </div>
 
-                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value best">{{ "%.4f"|format(global_results.max.time_train) }}s &plusmn; {{ "%.4f"|format(global_results.max.std_time_train) }}s</span></div>
-                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value best">{{ "%.4f"|format(global_results.max.time_test) }}s &plusmn; {{ "%.4f"|format(global_results.max.std_time_test) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value best">{{ "%.2f"|format(global_results.max.time_train) }}s &plusmn; {{ "%.2f"|format(global_results.max.std_time_train) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value best">{{ "%.2f"|format(global_results.max.time_test) }}s &plusmn; {{ "%.2f"|format(global_results.max.std_time_test) }}s</span></div>
 
                 {% if cm_global_best %}
                 <div class="cm-container"><img class="cm-image" src="{{ cm_global_best }}" alt="Confusion Matrix - evaluated scenario"></div>
@@ -305,8 +312,8 @@
                     </span>
                 </div>
 
-                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value best">{{ "%.4f"|format(global_results.max.time_train) }}s &plusmn; {{ "%.4f"|format(global_results.max.std_time_train) }}s</span></div>
-                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value best">{{ "%.4f"|format(global_results.max.time_test) }}s &plusmn; {{ "%.4f"|format(global_results.max.std_time_test) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value best">{{ "%.2f"|format(global_results.max.time_train) }}s &plusmn; {{ "%.2f"|format(global_results.max.std_time_train) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value best">{{ "%.2f"|format(global_results.max.time_test) }}s &plusmn; {{ "%.2f"|format(global_results.max.std_time_test) }}s</span></div>
 
                 {% if cm_global_best %}
                 <div class="cm-container"><img class="cm-image" src="{{ cm_global_best }}" alt="Confusion Matrix - best overall scenario"></div>
@@ -343,8 +350,8 @@
                     </span>
                 </div>
 
-                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value worst">{{ "%.4f"|format(global_results.min.time_train) }}s &plusmn; {{ "%.4f"|format(global_results.min.std_time_train) }}s</span></div>
-                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value worst">{{ "%.4f"|format(global_results.min.time_test) }}s &plusmn; {{ "%.4f"|format(global_results.min.std_time_test) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Training Time</span><span class="metric-value worst">{{ "%.2f"|format(global_results.min.time_train) }}s &plusmn; {{ "%.2f"|format(global_results.min.std_time_train) }}s</span></div>
+                <div class="metric-row"><span class="metric-label">Test Time</span><span class="metric-value worst">{{ "%.2f"|format(global_results.min.time_test) }}s &plusmn; {{ "%.2f"|format(global_results.min.std_time_test) }}s</span></div>
 
                 {% if cm_global_worst %}
                 <div class="cm-container"><img class="cm-image" src="{{ cm_global_worst }}" alt="Confusion Matrix - worst overall scenario"></div>
@@ -410,8 +417,8 @@
                                     {{ data.max_test.std_short|default('—') }}
                                 </span>
                             </li>
-                            <li><span class="metric-name">Training Time:</span><span class="metric-val">{{ "%.4f"|format(data.max_test.time_train) }}s &plusmn; {{ "%.4f"|format(data.max_test.std_time_train) }}s</span></li>
-                            <li><span class="metric-name">Test Time:</span><span class="metric-val">{{ "%.4f"|format(data.max_test.time_test) }}s &plusmn; {{ "%.4f"|format(data.max_test.std_time_test) }}s</span></li>
+                            <li><span class="metric-name">Training Time:</span><span class="metric-val">{{ "%.2f"|format(data.max_test.time_train) }}s &plusmn; {{ "%.2f"|format(data.max_test.std_time_train) }}s</span></li>
+                            <li><span class="metric-name">Test Time:</span><span class="metric-val">{{ "%.2f"|format(data.max_test.time_test) }}s &plusmn; {{ "%.2f"|format(data.max_test.std_time_test) }}s</span></li>
                         </ul>
 
                         {% if act_cm.get(act_name) and act_cm[act_name].best %}
@@ -448,8 +455,8 @@
                                     {{ data.min_test.std_short|default('—') }}
                                 </span>
                             </li>
-                            <li><span class="metric-name">Training Time:</span><span class="metric-val">{{ "%.4f"|format(data.min_test.time_train) }}s &plusmn; {{ "%.4f"|format(data.min_test.std_time_train) }}s</span></li>
-                            <li><span class="metric-name">Test Time:</span><span class="metric-val">{{ "%.4f"|format(data.min_test.time_test) }}s &plusmn; {{ "%.4f"|format(data.min_test.std_time_test) }}s</span></li>
+                            <li><span class="metric-name">Training Time:</span><span class="metric-val">{{ "%.2f"|format(data.min_test.time_train) }}s &plusmn; {{ "%.2f"|format(data.min_test.std_time_train) }}s</span></li>
+                            <li><span class="metric-name">Test Time:</span><span class="metric-val">{{ "%.2f"|format(data.min_test.time_test) }}s &plusmn; {{ "%.2f"|format(data.min_test.std_time_test) }}s</span></li>
                         </ul>
 
                         {% if act_cm.get(act_name) and act_cm[act_name].worst %}
@@ -553,7 +560,7 @@
                 Summary of the fold-safe audit for features with excessively high correlation with the label.
                 The HTML reports removal totals
                 {% if is_single_scenario %}for the evaluated scenario{% else %}for the best overall scenario{% endif %};
-                the audit CSV records details by feature, fold, kernel, C, and gamma.
+                the audit CSV records details by feature and fold.
                 This audit detects potential leakage through high correlation; it does not detect every possible form of data leakage.
             </p>
 
@@ -572,26 +579,26 @@
                     </div>
                     <div class="config-value">
                         {% if _susp_max == 0 -%}
-                            No suspect features removed
+                            No features removed due to potential data leakage
                         {%- else -%}
-                            Suspect features removed
+                            Features removed due to potential data leakage
                         {%- endif %}
                     </div>
                 </div>
                 <div class="config-item">
-                    <div class="config-label">Mean number of suspect features removed per fold</div>
+                    <div class="config-label">Mean number of features removed due to potential data leakage per fold</div>
                     <div class="config-value">{{ "%.2f"|format(_susp_mean) }}</div>
                 </div>
                 <div class="config-item">
-                    <div class="config-label">Maximum number of suspect features removed in a fold</div>
+                    <div class="config-label">Maximum number of features removed due to potential data leakage in a fold</div>
                     <div class="config-value">{{ _susp_max }}</div>
                 </div>
                 <div class="config-item">
                     <div class="config-label">
                         Detailed audit CSV
-                        {{ tooltip("CSV file with the status of each feature by fold, kernel, C, and gamma.") }}
+                        {{ tooltip("CSV file with the status of each feature by fold.") }}
                     </div>
-                    <div class="config-value">{{ audit_info.audit_csv if (audit_info and audit_info.audit_csv) else 'Not generated' }}</div>
+                    {% if audit_info and audit_info.audit_csv %}<a class="config-value" href="svm-results/{{ audit_info.audit_csv }}" download>{{ audit_info.audit_csv }}</a>{% else %}<div class="config-value">Not generated</div>{% endif %}
                 </div>
             </div>
         </div>
@@ -734,3 +741,4 @@
     <script>{% include "svm_report_tabs.js" %}</script>
 </body>
 </html>
+

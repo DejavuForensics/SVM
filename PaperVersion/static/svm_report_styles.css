@@ -406,6 +406,23 @@ body {
   background-clip: initial;
 }
 
+/* Links de arquivos com apresentação consistente em todos os blocos do relatório. */
+a[download] {
+  display: inline-block;
+  color: #8B1538;
+  background: #fff7fa;
+  border: 1px solid #d9a8b7;
+  border-radius: 999px;
+  padding: 6px 12px;
+  text-decoration: none;
+  font-weight: 600;
+  margin: 2px 0;
+}
+a[download]:hover, a[download]:focus {
+  color: #fff;
+  background: #8B1538;
+}
+
 .section-title .title-icon,
 .section-title .title-emoji {
   color: var(--primary-red);
